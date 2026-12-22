@@ -381,3 +381,37 @@ it('reads discovery from an issuer that ends with a slash, and keeps the issuer 
     expect(IdentityFlow::sole()->status)->toBe(IdentityFlow::WAITING);
     Http::assertSent(fn ($request) => $request->url() === ISSUER.'/.well-known/openid-configuration');
 });
+
+it('does not follow a redirect from any of identity\'s endpoints', function (string $endpoint) {
+    $client = IdentityClient::factory()->create(['client_secret' => 'the-secret']);
+    $nonce = null;
+    Http::fake(function ($request) use (&$nonce, $client, $endpoint) {
+        if ($request->url() === $endpoint) {
+            return Http::response('', 307, ['Location' => 'http://plain.test/elsewhere']);
+        }
+
+        return match ($request->url()) {
+            'http://plain.test/elsewhere'              => Http::response(['access_token' => 'leaked']),
+            ISSUER.'/.well-known/openid-configuration' => Http::response(discovery()),
+            ISSUER.'/oauth2/token'                     => Http::response(['access_token' => 'access-123', 'id_token' => idToken(goodClaims($client, $nonce))]),
+            ISSUER.'/.well-known/jwks.json'            => Http::response(['keys' => [signingKey()['jwk']]]),
+            ISSUER.'/oauth2/userinfo'                  => Http::response(['sub' => 'A451830908']),
+        };
+    });
+    $this->post(route('identity.start', $client));
+    $pending = session('identity.pending');
+    $nonce = $pending['nonce'] ?? null;
+
+    if ($pending !== null) {
+        $this->get(route('identity.callback', [$client, 'code' => 'the-code', 'state' => $pending['state']]));
+    }
+
+    $this->assertGuest();
+    expect(IdentityFlow::sole()->status)->toBe(IdentityFlow::FAILED);
+    Http::assertNotSent(fn ($request) => str_starts_with($request->url(), 'http://plain.test'));
+})->with([
+    'discovery' => ISSUER.'/.well-known/openid-configuration',
+    'token'     => ISSUER.'/oauth2/token',
+    'jwks'      => ISSUER.'/.well-known/jwks.json',
+    'userinfo'  => ISSUER.'/oauth2/userinfo',
+]);

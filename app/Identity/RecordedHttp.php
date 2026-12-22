@@ -23,6 +23,7 @@ final class RecordedHttp
             'form'    => $shownForm === [] ? $form : $shownForm,
         ];
 
+        $request = $request->withoutRedirecting();
         $started = microtime(true);
 
         try {
