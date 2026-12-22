@@ -24,6 +24,14 @@
                         @include('partials.oauth-pretty-print')
                         @break
 
+                    @case(SSOProtocol::Identity)
+                        @if ($userData['content'])
+                            <div class="p-6">
+                                @include('identity.flow', ['flow' => $userData['content']])
+                            </div>
+                        @endif
+                        @break
+
                 @endswitch
             </div>
         </div>

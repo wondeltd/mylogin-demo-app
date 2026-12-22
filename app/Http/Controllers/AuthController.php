@@ -147,6 +147,13 @@ class AuthController extends Controller
         $authTarget = Auth::user()->authTarget;
         Auth::guard('web')->logout();
 
+        if ($authTarget === null) {
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return to_route('identity.index');
+        }
+
         if ($this->isSamlSession()) {
             return to_route('saml.logout', $authTarget->saml2Tenant->uuid);
         }

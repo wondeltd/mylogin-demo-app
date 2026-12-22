@@ -13,7 +13,11 @@ export default {
         extend: {
             colors: {
                 'mylogin-green-light': '#00D37F',
-                'mylogin-green-dark': '#014751'
+                'mylogin-green-dark': '#014751',
+                'mylogin-navy': '#0f2830',
+                'mylogin-border': '#687ca1',
+                'identity-blue': '#4368FA',
+                'identity-blue-dark': '#4160DB',
             },
             fontFamily: {
                 sans: ['Figtree', ...defaultTheme.fontFamily.sans],

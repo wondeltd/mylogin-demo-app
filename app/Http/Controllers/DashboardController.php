@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Enums\SSOProtocol;
+use App\Models\IdentityFlow;
 use Illuminate\Support\Facades\Http;
 use Illuminate\View\View;
 
@@ -13,6 +14,7 @@ class DashboardController extends Controller
         $userData = match (session()->get('last_login_protocol')) {
             SSOProtocol::SAML->value => $this->getSAMLUserDetails(),
             SSOProtocol::OAuth->value => $this->getOAuthUserDetails(),
+            SSOProtocol::Identity->value => $this->getIdentityUserDetails(),
             default => abort(404),
         };
 
@@ -53,6 +55,17 @@ class DashboardController extends Controller
             'name' => "{$data['data']['first_name']} {$data['data']['last_name']}",
             'method' => SSOProtocol::OAuth,
             'content' => $data,
+        ];
+    }
+
+    private function getIdentityUserDetails(): array
+    {
+        $flowId = session('identity.flow');
+
+        return [
+            'name' => auth()->user()->name,
+            'method' => SSOProtocol::Identity,
+            'content' => is_string($flowId) ? IdentityFlow::with('client')->find($flowId) : null,
         ];
     }
 

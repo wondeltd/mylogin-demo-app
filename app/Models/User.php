@@ -27,6 +27,8 @@ class User extends Authenticatable
         'refresh_token',
         'last_saml_assertion',
         'auth_target_id',
+        'identity_client_id',
+        'identity_sub',
     ];
 
     /**
@@ -53,5 +55,10 @@ class User extends Authenticatable
     public function authTarget(): BelongsTo
     {
         return $this->belongsTo(AuthTarget::class);
+    }
+
+    public function identityClient(): BelongsTo
+    {
+        return $this->belongsTo(IdentityClient::class);
     }
 }
