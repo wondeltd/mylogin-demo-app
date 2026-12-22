@@ -2,7 +2,6 @@
 
 use App\Models\Admin;
 use App\Models\IdentityClient;
-use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(fn () => $this->actingAs(Admin::factory()->create(), 'admin'));
@@ -91,17 +90,7 @@ it('does not keep the secret in the session when the form has an error', functio
     'editing' => [fn ($test, $client) => $test->put(route('admin.clients.update', IdentityClient::factory()->create()), clientForm(['slug' => 'taken', 'client_secret' => 'leak-me']))],
 ]);
 
-it('will not change the issuer once people have signed in through the client', function () {
-    $client = IdentityClient::factory()->create(['issuer' => 'https://uk.edu.wonde.com']);
-    User::factory()->create(['identity_client_id' => $client->id, 'identity_sub' => 'A1']);
-
-    $this->put(route('admin.clients.update', $client), clientForm(['issuer' => 'https://other.example', 'client_secret' => '']))
-        ->assertSessionHasErrors('issuer');
-
-    expect($client->refresh()->issuer)->toBe('https://uk.edu.wonde.com');
-});
-
-it('changes the issuer while nobody has signed in through the client', function () {
+it('changes the issuer', function () {
     $client = IdentityClient::factory()->create(['issuer' => 'https://uk.edu.wonde.com']);
 
     $this->put(route('admin.clients.update', $client), clientForm(['issuer' => 'https://other.example', 'client_secret' => '']))

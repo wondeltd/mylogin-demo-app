@@ -40,11 +40,6 @@ class IdentityClient extends Model
         return $this->hasMany(IdentityFlow::class);
     }
 
-    public function users(): HasMany
-    {
-        return $this->hasMany(User::class);
-    }
-
     public function redirectUri(): string
     {
         return route('identity.callback', $this);
