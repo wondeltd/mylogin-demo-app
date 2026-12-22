@@ -12,6 +12,7 @@ use BaconQrCode\Writer;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -32,7 +33,15 @@ class TwoFactorController extends Controller
         }
 
         if ($admin->two_factor_secret === null) {
-            $admin->forceFill(['two_factor_secret' => $google2fa->generateSecretKey()])->save();
+            Admin::whereKey($admin->id)
+                ->whereNull('two_factor_secret')
+                ->whereNull('two_factor_confirmed_at')
+                ->update(['two_factor_secret' => Crypt::encryptString($google2fa->generateSecretKey())]);
+            $admin->refresh();
+        }
+
+        if ($admin->hasTwoFactor()) {
+            return view('admin.two-factor', ['qr' => null, 'secret' => null]);
         }
 
         $otpauth = $google2fa->getQRCodeUrl(config('app.name'), $admin->email, $admin->two_factor_secret);

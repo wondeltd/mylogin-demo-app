@@ -234,7 +234,8 @@ it('refuses a callback whose state does not match', function (array $params) {
     $this->get(route('identity.callback', [$client, ...$params]))->assertRedirect(route('identity.index'));
 
     $this->assertGuest();
-    expect(IdentityFlow::sole()->status)->toBe(IdentityFlow::FAILED);
+    expect(IdentityFlow::where('kind', 'Unexpected Callback')->sole()->status)->toBe(IdentityFlow::FAILED)
+        ->and(IdentityFlow::where('kind', '!=', 'Unexpected Callback')->sole()->status)->toBe(IdentityFlow::WAITING);
     Http::assertNotSent(fn ($request) => $request->url() === ISSUER.'/oauth2/token');
 })->with([
     'forged state' => [['code' => 'the-code', 'state' => 'forged']],
@@ -250,7 +251,7 @@ it('refuses a callback this browser did not start', function () {
 
     $this->assertGuest();
     Http::assertNothingSent();
-    $this->get(route('identity.index'))->assertSee('This browser has no sign-in in progress for this client');
+    $this->get(route('identity.index'))->assertSee('does not match a sign-in this browser has in progress');
 });
 
 it('uses each sign-in request only once', function () {
@@ -267,7 +268,7 @@ it('uses each sign-in request only once', function () {
     $this->get($callback)->assertRedirect(route('identity.index'));
 
     Http::assertSentCount(4);
-    $this->get(route('identity.index'))->assertSee('This browser has no sign-in in progress for this client');
+    $this->get(route('identity.index'))->assertSee('does not match a sign-in this browser has in progress');
 });
 
 it('refuses a callback to another client', function () {
@@ -327,4 +328,56 @@ it('only shows a flow to the browser that ran it', function () {
     $this->flushSession();
 
     $this->get(route('identity.index'))->assertOk()->assertDontSee($state)->assertDontSee('Continue to identity');
+});
+
+it('still finishes a sign-in after an unrelated callback', function (Closure $stray) {
+    $client = IdentityClient::factory()->create();
+    $nonce = null;
+    fakeIdentity(function () use (&$nonce, $client) {
+        return goodClaims($client, $nonce);
+    });
+    $query = startSignIn($client);
+    $nonce = $query['nonce'];
+
+    $this->get($stray($client, $query))->assertRedirect(route('identity.index'));
+
+    $this->get(route('identity.callback', [$client, 'code' => 'the-code', 'state' => $query['state']]))
+        ->assertRedirect(route('dashboard'));
+    $this->assertAuthenticated();
+})->with([
+    'another client'  => [fn ($client, $query) => route('identity.callback', [IdentityClient::factory()->create(), 'code' => 'x', 'state' => $query['state']])],
+    'forged state'    => [fn ($client, $query) => route('identity.callback', [$client, 'code' => 'x', 'state' => 'forged'])],
+    'error, no state' => [fn ($client, $query) => route('identity.callback', [$client, 'error' => 'access_denied'])],
+]);
+
+it('accepts an ID token without at_hash', function () {
+    $client = IdentityClient::factory()->create();
+    $nonce = null;
+    fakeIdentity(function () use (&$nonce, $client) {
+        return array_diff_key(goodClaims($client, $nonce), ['at_hash' => true]);
+    });
+    $query = startSignIn($client);
+    $nonce = $query['nonce'];
+
+    $this->get(route('identity.callback', [$client, 'code' => 'the-code', 'state' => $query['state']]))
+        ->assertRedirect(route('dashboard'));
+});
+
+it('stops when identity names an endpoint that is not HTTPS', function (string $endpoint) {
+    $client = IdentityClient::factory()->create();
+    fakeIdentity(fn () => [], discovery: [$endpoint => 'http://identity.test/plain']);
+
+    $this->post(route('identity.start', $client));
+
+    expect(IdentityFlow::sole())->status->toBe(IdentityFlow::FAILED)->next_url->toBeNull();
+})->with(['authorization_endpoint', 'token_endpoint', 'jwks_uri', 'userinfo_endpoint']);
+
+it('reads discovery from an issuer that ends with a slash, and keeps the issuer exact', function () {
+    $client = IdentityClient::factory()->create(['issuer' => ISSUER.'/']);
+    fakeIdentity(fn () => [], discovery: ['issuer' => ISSUER.'/']);
+
+    $this->post(route('identity.start', $client));
+
+    expect(IdentityFlow::sole()->status)->toBe(IdentityFlow::WAITING);
+    Http::assertSent(fn ($request) => $request->url() === ISSUER.'/.well-known/openid-configuration');
 });

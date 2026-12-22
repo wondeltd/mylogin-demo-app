@@ -2,6 +2,7 @@
 
 use App\Models\Admin;
 use App\Models\IdentityClient;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 
 beforeEach(fn () => $this->actingAs(Admin::factory()->create(), 'admin'));
@@ -23,7 +24,7 @@ it('adds a client and keeps its secret encrypted', function () {
     $this->post(route('admin.clients.store'), clientForm())->assertRedirect(route('admin.clients.index'));
 
     $client = IdentityClient::sole();
-    expect($client->issuer)->toBe('https://uk.edu.wonde.com')
+    expect($client->issuer)->toBe('https://uk.edu.wonde.com/')
         ->and($client->client_secret)->toBe('the-secret')
         ->and(DB::table('identity_clients')->value('client_secret'))->not->toContain('the-secret');
 });
@@ -78,3 +79,33 @@ it('rejects a client it could not use', function (array $overrides, string $fiel
     'slug with a slash'          => [['slug' => 'a/b'], 'slug'],
     'no secret'                  => [['client_secret' => ''], 'client_secret'],
 ]);
+
+it('does not keep the secret in the session when the form has an error', function (Closure $send) {
+    $client = IdentityClient::factory()->create(['slug' => 'taken']);
+
+    $send($this, $client)->assertSessionHasErrors('slug');
+
+    expect(session('_old_input'))->toHaveKey('name')->not->toHaveKey('client_secret');
+})->with([
+    'adding'  => [fn ($test, $client) => $test->post(route('admin.clients.store'), clientForm(['slug' => 'taken', 'client_secret' => 'leak-me']))],
+    'editing' => [fn ($test, $client) => $test->put(route('admin.clients.update', IdentityClient::factory()->create()), clientForm(['slug' => 'taken', 'client_secret' => 'leak-me']))],
+]);
+
+it('will not change the issuer once people have signed in through the client', function () {
+    $client = IdentityClient::factory()->create(['issuer' => 'https://uk.edu.wonde.com']);
+    User::factory()->create(['identity_client_id' => $client->id, 'identity_sub' => 'A1']);
+
+    $this->put(route('admin.clients.update', $client), clientForm(['issuer' => 'https://other.example', 'client_secret' => '']))
+        ->assertSessionHasErrors('issuer');
+
+    expect($client->refresh()->issuer)->toBe('https://uk.edu.wonde.com');
+});
+
+it('changes the issuer while nobody has signed in through the client', function () {
+    $client = IdentityClient::factory()->create(['issuer' => 'https://uk.edu.wonde.com']);
+
+    $this->put(route('admin.clients.update', $client), clientForm(['issuer' => 'https://other.example', 'client_secret' => '']))
+        ->assertSessionHasNoErrors();
+
+    expect($client->refresh()->issuer)->toBe('https://other.example');
+});

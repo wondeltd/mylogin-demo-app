@@ -52,8 +52,9 @@ class LoginController extends Controller
         return to_route('admin.two-factor');
     }
 
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request, PendingAdmin $pending): RedirectResponse
     {
+        $pending->forget();
         Auth::guard('admin')->logout();
         $request->session()->regenerateToken();
 

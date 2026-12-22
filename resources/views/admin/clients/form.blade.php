@@ -35,7 +35,7 @@
     </form>
 
     @if ($client->exists)
-        <form method="POST" action="{{ route('admin.clients.destroy', $client) }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from('Delete '.$client->name.'? Its sign-in history goes too.') }})">
+        <form method="POST" action="{{ route('admin.clients.destroy', $client) }}" onsubmit="return confirm({{ \Illuminate\Support\Js::from('Delete '.$client->name.'? This also deletes its sign-in history and every demo app user who signed in through it.') }})">
             @csrf
             @method('DELETE')
             <x-danger-button>Delete this client</x-danger-button>

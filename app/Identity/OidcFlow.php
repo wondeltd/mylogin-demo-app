@@ -54,7 +54,7 @@ final class OidcFlow
     private function begin(IdentityClient $client, FlowLog $log, ?string $loginHint): void
     {
         $title = "Read identity's discovery document";
-        [$response, $exchange] = RecordedHttp::send(Http::acceptJson(), 'GET', $client->issuer.'/.well-known/openid-configuration');
+        [$response, $exchange] = RecordedHttp::send(Http::acceptJson(), 'GET', rtrim($client->issuer, '/').'/.well-known/openid-configuration');
         $config = $response?->successful() ? $response->json() : null;
 
         if (! is_array($config)) {
@@ -64,8 +64,10 @@ final class OidcFlow
         }
 
         $missing = array_values(array_filter(self::REQUIRED_ENDPOINTS, fn (string $key): bool => ! is_string($config[$key] ?? null) || $config[$key] === ''));
+        $insecure = array_values(array_filter(self::REQUIRED_ENDPOINTS, fn (string $key): bool => is_string($config[$key] ?? null) && ! str_starts_with($config[$key], 'https://')));
         $checks = [
             $this->check('Has every endpoint the flow needs', $missing === [], $missing === [] ? 'All present' : 'Missing '.implode(', ', $missing)),
+            $this->check('Every endpoint uses HTTPS', $insecure === [], $insecure === [] ? 'All HTTPS' : 'Not HTTPS: '.implode(', ', $insecure)),
             $this->check('issuer matches this client', ($config['issuer'] ?? null) === $client->issuer, 'Expected '.$client->issuer.', got '.$this->describe($config['issuer'] ?? null)),
             $this->check('Supports PKCE with S256', in_array('S256', (array) ($config['code_challenge_methods_supported'] ?? []), true), 'code_challenge_methods_supported: '.implode(', ', (array) ($config['code_challenge_methods_supported'] ?? []))),
         ];
@@ -130,32 +132,38 @@ final class OidcFlow
 
     public function finish(Request $request, IdentityClient $client): FlowLog
     {
-        $pending = session()->pull(self::PENDING);
+        $pending = session()->get(self::PENDING);
         $query = $request->query();
+        $state = $request->query('state');
+        $title = 'identity sent the person back';
+        $inProgress = is_array($pending) && ($pending['client'] ?? null) === $client->id;
+        $correlation = [
+            $this->check('This browser has a sign-in in progress with this client', $inProgress, $inProgress ? 'Yes' : 'No'),
+            $this->check('state matches the one this browser sent', $inProgress && is_string($state) && hash_equals($pending['state'], $state), 'Sent '.($inProgress ? $pending['state'] : 'nothing').', got '.$this->describe($state)),
+        ];
 
-        if (! is_array($pending) || ($pending['client'] ?? null) !== $client->id) {
+        if (in_array(false, array_column($correlation, 'passed'), true)) {
             $log = FlowLog::start($client, 'Unexpected Callback');
-            $log->failed('identity sent the person back', 'This browser has no sign-in in progress for this client, so the demo app ignored the response.', $query);
+            $log->failed($title, 'This response does not match a sign-in this browser has in progress, so the demo app ignored it. A sign-in in progress can still finish.', $query, $correlation);
 
             return $log;
         }
 
+        session()->forget(self::PENDING);
         $log = new FlowLog($client->flows()->findOrFail($pending['flow']));
         session()->put('identity.flow', $log->flow->id);
         $log->resume();
-        $title = 'identity sent the person back';
 
         if (array_key_exists('error', $query)) {
-            $log->failed($title, 'identity returned an error instead of a code.', $query);
+            $log->failed($title, 'identity returned an error instead of a code.', $query, $correlation);
 
             return $log;
         }
 
-        $state = $request->query('state');
         $code = $request->query('code');
         $iss = $request->query('iss');
         $checks = [
-            $this->check('state matches the one this browser sent', is_string($state) && hash_equals($pending['state'], $state), 'Sent '.$pending['state'].', got '.$this->describe($state)),
+            ...$correlation,
             $this->check('A code came back', is_string($code) && $code !== '', is_string($code) ? Str::length($code).' characters' : 'No code'),
             $this->check('iss is identity (RFC 9207)', $iss === null || $iss === $pending['issuer'], $iss === null ? 'Not sent' : 'Got '.$this->describe($iss)),
         ];
@@ -277,7 +285,7 @@ final class OidcFlow
             $this->check('azp is this client, if sent', ! isset($claims['azp']) || $claims['azp'] === $client->client_id, isset($claims['azp']) ? 'Got '.$this->describe($claims['azp']) : 'Not sent'),
             $this->check('Not expired', is_int($claims['exp'] ?? null) && $claims['exp'] > now()->getTimestamp(), is_int($claims['exp'] ?? null) ? 'Expires '.date('H:i:s', $claims['exp']) : 'No exp'),
             $this->check('nonce matches the one this browser sent', is_string($claims['nonce'] ?? null) && hash_equals($pending['nonce'], $claims['nonce']), 'Sent '.$pending['nonce'].', got '.$this->describe($claims['nonce'] ?? null)),
-            $this->check('at_hash matches the access token', is_string($claims['at_hash'] ?? null) && hash_equals($atHash, $claims['at_hash']), 'Worked out '.$atHash.', got '.$this->describe($claims['at_hash'] ?? null)),
+            $this->check('at_hash matches the access token, if sent', ! array_key_exists('at_hash', $claims) || (is_string($claims['at_hash']) && hash_equals($atHash, $claims['at_hash'])), array_key_exists('at_hash', $claims) ? 'Worked out '.$atHash.', got '.$this->describe($claims['at_hash']) : 'Not sent'),
             $this->check('Has a subject', is_string($claims['sub'] ?? null) && $claims['sub'] !== '', 'sub '.$this->describe($claims['sub'] ?? null)),
         ];
         $blocks = ['Header' => $header, 'Claims' => $this->withDates($claims), 'Raw ID token' => $tokens['id_token']];

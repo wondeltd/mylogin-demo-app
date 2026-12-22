@@ -2,6 +2,8 @@
 
 use App\Models\Admin;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\URL;
 use PragmaRX\Google2FA\Google2FA;
@@ -106,3 +108,17 @@ it('rejects a weak, mismatched or taken setup', function (array $overrides, stri
     'email taken'    => [['email' => 'taken@example.com'], 'email'],
     'not an email'   => [['email' => 'nope'], 'email'],
 ]);
+
+it('keeps an authenticator secret another request saved first', function () {
+    $admin = Admin::factory()->invited()->create();
+    $this->post(setupLink($admin), validSetup());
+    Admin::retrieved(function (Admin $retrieved) {
+        if ($retrieved->two_factor_secret === null) {
+            DB::table('admins')->where('id', $retrieved->id)->update(['two_factor_secret' => Crypt::encryptString('AAAABBBBCCCCDDDD')]);
+        }
+    });
+
+    $this->get(route('admin.two-factor'))->assertOk()->assertSee('AAAABBBBCCCCDDDD');
+
+    expect($admin->refresh()->two_factor_secret)->toBe('AAAABBBBCCCCDDDD');
+});

@@ -75,6 +75,7 @@ it('refuses a code that has already been used', function () {
 });
 
 it('locks out after five wrong codes', function () {
+    $this->freezeTime();
     [, $secret] = adminWithAuthenticator();
     passPassword();
 
@@ -88,6 +89,7 @@ it('locks out after five wrong codes', function () {
 });
 
 it('locks out after five wrong passwords', function () {
+    $this->freezeTime();
     adminWithAuthenticator();
 
     foreach (range(1, 5) as $attempt) {
@@ -122,4 +124,24 @@ it('links back to the MyLogin and identity sign-in pages', function () {
         ->assertOk()
         ->assertSee('href="'.route('login').'"', false)
         ->assertSee('href="'.route('identity.index').'"', false);
+});
+
+it('forgets a password check when the admin signs out', function () {
+    [, $secret] = adminWithAuthenticator();
+    passPassword();
+
+    $this->post(route('admin.logout'));
+
+    $this->post(route('admin.two-factor'), ['code' => app(Google2FA::class)->getCurrentOtp($secret)])
+        ->assertRedirect(route('admin.login'));
+    $this->assertGuest('admin');
+});
+
+it('does not keep the authenticator code in the session when it is wrong', function () {
+    adminWithAuthenticator();
+    passPassword();
+
+    $this->post(route('admin.two-factor'), ['code' => '000000']);
+
+    expect(session('_old_input', []))->not->toHaveKey('code');
 });

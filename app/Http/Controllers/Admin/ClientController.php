@@ -8,6 +8,7 @@ use App\Models\IdentityClient;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class ClientController extends Controller
@@ -64,7 +65,9 @@ class ClientController extends Controller
             'scopes.regex' => 'The scopes must include openid.',
         ]);
 
-        $data['issuer'] = rtrim($data['issuer'], '/');
+        if ($client !== null && $data['issuer'] !== $client->issuer && $client->users()->exists()) {
+            throw ValidationException::withMessages(['issuer' => 'People have signed in through this client, and their accounts belong to its current issuer. Add a new client for a different issuer.']);
+        }
 
         if (($data['client_secret'] ?? null) === null) {
             unset($data['client_secret']);
